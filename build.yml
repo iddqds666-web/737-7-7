@@ -1,0 +1,57 @@
+name: Build CIA
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build 3dsx
+        run: |
+          if [ ! -d "$DEVKITPRO/libctru" ]; then
+            for i in 1 2 3 4 5; do
+              dkp-pacman -Sy --needed --noconfirm 3ds-dev && break
+              echo "Attempt $i failed, waiting"
+              sleep $((i * 30))
+            done
+          fi
+          test -d "$DEVKITPRO/libctru" || { echo "libctru is not installed"; exit 1; }
+          if [ -f main.c ]; then mkdir -p source && mv main.c source/main.c; fi
+          make
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-out
+          path: |
+            shiro3ds.elf
+            shiro3ds.3dsx
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-out
+          path: .
+      - name: Install tools
+        run: |
+          mkdir -p "$HOME/tools" && cd "$HOME/tools"
+          curl -sSLO https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-ubuntu_x86_64.zip
+          unzip -oq makerom-v0.19.0-ubuntu_x86_64.zip
+          curl -sSL https://github.com/carstene1ns/3ds-bannertool/releases/download/1.2.3/bannertool-1.2.3-linux.tar.gz | tar xz
+          cp bannertool-*/bannertool .
+          chmod +x makerom bannertool
+          echo "$HOME/tools" >> "$GITHUB_PATH"
+      - name: Make CIA
+        run: |
+          bannertool makebanner -i banner.png -a audio.wav -o banner.bnr
+          bannertool makesmdh -s "shiro" -l "Chip, noise and ambient synth" -p "shiro" -i icon.png -r regionfree -o icon.icn
+          makerom -f cia -target t -exefslogo -o shiro3ds.cia -elf shiro3ds.elf -rsf shiro.rsf -icon icon.icn -banner banner.bnr
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shiro3ds
+          path: |
+            shiro3ds.cia
+            shiro3ds.3dsx
